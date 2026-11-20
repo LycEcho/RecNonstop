@@ -124,6 +124,23 @@ audio{width:100%;margin:8px 0 14px}
 #devbar h3{margin:0 0 4px;font-size:15px}
 #devbar .who{font-size:13px;color:var(--sub);margin:2px 0}
 #devbar .row{display:flex;gap:8px;margin-top:10px}
+.askbox{max-width:1040px;margin:12px auto 0;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.askbox .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.askbox .head strong{font-size:14px}
+.askbox .row{display:flex;gap:8px;flex-wrap:wrap}
+.askbox input{flex:1;min-width:220px}
+#askAns{white-space:pre-wrap;font-size:13px;margin-top:10px;line-height:1.7}
+#askSrc{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+#askSrc .s{font-size:12px;color:var(--sub);cursor:pointer;padding:4px 6px;border-radius:6px;background:#f9fafb}
+#askSrc .s:hover{background:#eef2ff;color:#3730a3}
+.vocab{max-width:1040px;margin:12px auto 0;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.vocab .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vocab .head strong{font-size:14px}
+.vocab .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.vocab input{width:150px;min-width:100px;flex:none}
+#vocabList{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
+.vocab .rule{font-size:12px;background:#eef2ff;color:#3730a3;border-radius:8px;padding:3px 8px;cursor:pointer}
+.vocab .rule:hover{background:#fee2e2;color:#991b1b}
 </style>
 </head>
 <body>
@@ -145,6 +162,25 @@ audio{width:100%;margin:8px 0 14px}
   <div id="nearby"></div>
 </section>
 <div id="devbar"></div>
+<section class="askbox">
+  <div class="head"><strong>问录音</strong><span class="stats">只根据本机已转写的录音回答，答案后的 [编号] 可点开原音频；不联网、不编造。</span></div>
+  <div class="row">
+    <input id="askQ" placeholder="例如：周五之前要交付什么？库存还差多少？" autocomplete="off">
+    <button id="askBtn" class="primary">提问</button>
+  </div>
+  <div id="askAns"></div>
+  <div id="askSrc"></div>
+</section>
+<section class="vocab">
+  <div class="head"><strong>纠错词库</strong><span class="stats">ASR 识别后按这里的规则替换，只改字不改事实；点词条可删除。保存在本机数据目录。</span></div>
+  <div class="row">
+    <input id="vocabFrom" placeholder="原词（识别错的）">
+    <input id="vocabTo" placeholder="改成">
+    <button id="vocabAdd">添加</button>
+    <button id="vocabReload">刷新</button>
+  </div>
+  <div id="vocabList"></div>
+</section>
 <main>
   <div id="list"></div>
   <div id="detail"><div class="empty">选择左侧一段录音，查看摘要和逐句转写。</div></div>
@@ -414,6 +450,115 @@ async function pollJoin(){
 }
 setInterval(pollJoin, 3000);
 pollJoin();
+
+// ---------- 问录音（只依据已存转写） ----------
+
+const askQ = document.getElementById('askQ');
+const askBtn = document.getElementById('askBtn');
+const askAns = document.getElementById('askAns');
+const askSrc = document.getElementById('askSrc');
+let lastAskSources = [];
+
+function renderAnswer(answer, sources){
+  askAns.replaceChildren();
+  lastAskSources = sources || [];
+  // Split on [n] markers and turn each into a clickable chip.
+  const re = /\[(\d+)\]/g;
+  let last = 0, m;
+  while((m = re.exec(answer)) !== null){
+    if(m.index > last) askAns.append(document.createTextNode(answer.slice(last, m.index)));
+    const idx = parseInt(m[1],10);
+    const src = lastAskSources.find(s=>s.index===idx);
+    const chip = el('span','tag', m[0]);
+    if(src){
+      chip.title = '打开来源片段：'+(src.text||'').slice(0,60);
+      chip.style.cursor='pointer';
+      chip.onclick = ()=>openSource(src);
+    }
+    askAns.append(chip);
+    last = m.index + m[0].length;
+  }
+  if(last < answer.length) askAns.append(document.createTextNode(answer.slice(last)));
+
+  askSrc.replaceChildren();
+  lastAskSources.forEach(s=>{
+    const row = el('div','s','['+s.index+'] '+dur(s.start)+' · '+(s.text||'').slice(0,80));
+    row.onclick = ()=>openSource(s);
+    askSrc.append(row);
+  });
+}
+
+function openSource(s){
+  // Load the owning job into the detail pane, then seek to the excerpt.
+  show(s.job_id).then(()=>{
+    const a = detailEl.querySelector('audio');
+    if(a){
+      const play = ()=>{ try{ a.currentTime = s.start||0; a.play(); }catch(e){} a.removeEventListener('loadedmetadata', play); };
+      if(a.readyState >= 1) play(); else a.addEventListener('loadedmetadata', play);
+    }
+  });
+}
+
+askBtn.onclick = async ()=>{
+  const q = askQ.value.trim();
+  if(!q){ alert('请先输入问题'); return; }
+  askBtn.disabled = true; askBtn.textContent = '思考中…';
+  askAns.textContent = ''; askSrc.replaceChildren();
+  try{
+    const r = await fetch('/api/v1/admin/ask',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({question:q})
+    });
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){ askAns.textContent = '提问失败：'+(d.error||r.status); return; }
+    renderAnswer(d.answer||'', d.sources||[]);
+  }catch(err){ askAns.textContent = '提问失败：'+err.message; }
+  finally{ askBtn.disabled=false; askBtn.textContent='提问'; }
+};
+askQ.addEventListener('keydown', e=>{ if(e.key==='Enter') askBtn.onclick(); });
+
+// ---------- 纠错词库 ----------
+
+const vocabFrom = document.getElementById('vocabFrom');
+const vocabTo = document.getElementById('vocabTo');
+const vocabList = document.getElementById('vocabList');
+
+async function loadVocab(){
+  const r = await fetch('/api/v1/admin/vocabulary');
+  const d = await r.json().catch(()=>({}));
+  vocabList.replaceChildren();
+  const rules = (d && d.rules) || [];
+  if(!r.ok || !rules.length){
+    vocabList.append(el('span','stats', r.ok ? '（暂无规则）' : ('加载失败：'+(d.error||r.status))));
+    return;
+  }
+  rules.forEach(rule=>{
+    const chip = el('span','rule', rule.from+' → '+(rule.to||'（删除）'));
+    chip.title='点击删除这条规则';
+    chip.onclick = async ()=>{
+      await fetch('/api/v1/admin/vocabulary',{
+        method:'DELETE', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({from:rule.from})
+      });
+      loadVocab();
+    };
+    vocabList.append(chip);
+  });
+}
+
+document.getElementById('vocabAdd').onclick = async ()=>{
+  const from = vocabFrom.value.trim(), to = vocabTo.value;
+  if(!from || from===to){ alert('原词不能为空，且要与改后不同'); return; }
+  const r = await fetch('/api/v1/admin/vocabulary',{
+    method:'PUT', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({from:from, to:to})
+  });
+  if(!r.ok){ const d=await r.json().catch(()=>({})); alert('添加失败：'+(d.error||r.status)); return; }
+  vocabFrom.value=''; vocabTo.value='';
+  loadVocab();
+};
+document.getElementById('vocabReload').onclick = loadVocab;
+loadVocab();
 </script>
 </body>
 </html>`

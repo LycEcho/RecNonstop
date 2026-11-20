@@ -27,6 +27,7 @@ import (
 	"warehouse-audio/internal/pairing"
 	"warehouse-audio/internal/pipeline"
 	"warehouse-audio/internal/report"
+	"warehouse-audio/internal/vocab"
 )
 
 type Server struct {
@@ -49,6 +50,12 @@ type Server struct {
 	// 每日日报：存储、定时器、推送状态。
 	Reports         *report.Store
 	ReportScheduler *report.Scheduler
+
+	// 纠错词库：用户确认的 ASR 替换规则。nil 表示未启用。
+	Corrections *vocab.Store
+
+	// 问答：复用本机文本模型，仅依据已存转写作答。nil 表示未配置。
+	Asker infer.Asker
 }
 
 func (s *Server) Handler() http.Handler {
@@ -627,8 +634,66 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	case path == "merge":
 		s.adminMerge(w, r)
 
+	case path == "vocabulary":
+		s.adminVocabulary(w, r)
+
+	case path == "ask":
+		s.adminAsk(w, r)
+
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+}
+
+// adminVocabulary 管理本机纠错词库：GET 列出，POST 整体替换，PUT 增改一条，DELETE 删一条。
+// 只在本机页面可访问（外层 admin 已校验 localhost + same-origin）。词库内容属于
+// 用户数据，始终读写 storage.dir 下的文件，不进入公开仓库。
+func (s *Server) adminVocabulary(w http.ResponseWriter, r *http.Request) {
+	if s.Corrections == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vocabulary disabled"})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"rules": s.Corrections.List()})
+	case http.MethodPost, http.MethodPut:
+		var body struct {
+			Rules []vocab.Rule `json:"rules"`
+			From  string       `json:"from"`
+			To    string       `json:"to"`
+		}
+		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+		if err := dec.Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if r.Method == http.MethodPut {
+			if err := s.Corrections.Put(body.From, body.To); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from must be non-empty and differ from to"})
+				return
+			}
+		} else {
+			if err := s.Corrections.Replace(body.Rules); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rules": s.Corrections.List()})
+	case http.MethodDelete:
+		var body struct {
+			From string `json:"from"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if err := s.Corrections.Remove(body.From); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rules": s.Corrections.List()})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
 }
 

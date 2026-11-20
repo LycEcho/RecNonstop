@@ -22,12 +22,19 @@ type task struct {
 	audioPath string
 }
 
+// Corrector applies user-curated ASR corrections to a fresh transcript.
+// It is an interface so the pipeline does not depend on the vocab store.
+type Corrector interface {
+	ApplyTranscript(t *infer.Transcript)
+}
+
 type Pipeline struct {
-	ASR      infer.ASR
-	Analyzer infer.Analyzer
-	Store    *job.Store
-	Mode     string
-	Backend  map[string]string
+	ASR         infer.ASR
+	Analyzer    infer.Analyzer
+	Store       *job.Store
+	Corrections Corrector // optional; nil disables corrections
+	Mode        string
+	Backend     map[string]string
 
 	queue    chan task
 	ctx      context.Context
@@ -188,6 +195,13 @@ func (p *Pipeline) Run(parent context.Context, jobID, audioPath string) {
 	if tr == nil {
 		p.fail(jobID, nil, "transcribe: empty result")
 		return
+	}
+
+	// Apply user-curated spelling corrections to a fresh transcript before it
+	// is stored and analyzed. This only rewrites from->to strings the user
+	// confirmed; it never adds facts. Merge jobs re-running ASR also pass here.
+	if p.Corrections != nil {
+		p.Corrections.ApplyTranscript(tr)
 	}
 
 	segs := normalizeSegments(tr.Segments)

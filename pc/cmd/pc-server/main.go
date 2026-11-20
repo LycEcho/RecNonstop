@@ -25,6 +25,7 @@ import (
 	"warehouse-audio/internal/pairing"
 	"warehouse-audio/internal/pipeline"
 	"warehouse-audio/internal/report"
+	"warehouse-audio/internal/vocab"
 )
 
 func main() {
@@ -94,6 +95,11 @@ func main() {
 	if cfg.DailyReport.KeepDays == 0 {
 		cfg.DailyReport.KeepDays = 30
 	}
+	// 纠错词库默认落在 storage.dir 下（仓库外）；空文件即无规则、为空操作。
+	vocabFile := cfg.Vocabulary.File
+	if vocabFile == "" {
+		vocabFile = filepath.Join(cfg.Storage.Dir, "vocabulary.json")
+	}
 
 	servicePort := 18082
 	if _, p, err := net.SplitHostPort(cfg.Server.Addr); err == nil {
@@ -148,6 +154,13 @@ func main() {
 	store, err := job.NewStore(cfg.Storage.Dir)
 	if err != nil {
 		log.Fatalf("create job store: %v", err)
+	}
+
+	corrections, err := vocab.New(vocabFile)
+	if err != nil {
+		// 词库文件损坏不能让整个服务起不来：禁用纠错并记录原因。
+		log.Printf("vocabulary disabled (bad rule file %s): %v", vocabFile, err)
+		corrections = nil
 	}
 
 	// The report scheduler runs independently of pipeline workers. Share one
@@ -208,6 +221,9 @@ func main() {
 		cfg.Pipeline.Queue,
 		time.Duration(cfg.Pipeline.JobTimeoutSeconds)*time.Second,
 	)
+	if corrections != nil {
+		p.Corrections = corrections
+	}
 	// 服务重启后把 queued 的任务重新跑起来。
 	p.Recover()
 
@@ -238,6 +254,8 @@ func main() {
 		MergeOptions:    merge.Options{FFmpeg: cfg.Merge.FFmpeg, FFprobe: cfg.Merge.FFprobe},
 		Reports:         reportStore,
 		ReportScheduler: reportScheduler,
+		Corrections:     corrections,
+		Asker:           analyzer,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -109,6 +109,8 @@ curl -X POST http://127.0.0.1:18082/api/v1/admin/pairing
 | GET | `/api/v1/admin/jobs?limit=&q=` | 本机时间线数据（仅本机，无需 token） |
 | GET | `/api/v1/admin/reports?limit=` | 日报列表（仅本机） |
 | POST | `/api/v1/admin/reports/generate` | 立即生成一份日报，可指定历史日期（仅本机） |
+| GET/PUT/POST/DELETE | `/api/v1/admin/vocabulary` | 查看/增删纠错词库规则（仅本机，词库存 `storage.dir`） |
+| POST | `/api/v1/admin/ask` | 问录音：只依据已存转写、带 `[n]` 来源引用（仅本机，走本机文本模型） |
 
 上传示例：
 
@@ -195,6 +197,7 @@ RECNONSTOP_CONFIG=/path/outside/repo/config.json pc/scripts/run-server.sh
 | `daily_report.generate_at` | 生成时间，`HH:MM`，电脑本地时间，默认 `18:00` |
 | `daily_report.title` | 日报标题后缀，默认「录音日报」 |
 | `daily_report.keep_days` | 日报保留天数，默认 30；`-1` 不清理 |
+| `vocabulary.file` | 纠错词库文件，默认 `storage.dir/vocabulary.json`；存用户确认的「原词→改后」规则，ASR 后单遍替换、不改事实 |
 | `pairing.window_minutes` | 6 位配对码窗口时长（旧方式，新流程不需要） |
 
 ## 行为说明

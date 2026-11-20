@@ -51,5 +51,8 @@
     "discovery_port": 18083,
     "window_minutes": 10,
     "devices_file": "./data/devices.json"
+  },
+  "vocabulary": {
+    "file": "./data/vocabulary.json"
   }
 }

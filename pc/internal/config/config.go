@@ -75,6 +75,12 @@ type Config struct {
 		WindowMinutes int    `json:"window_minutes"`
 		DevicesFile   string `json:"devices_file"`
 	} `json:"pairing"`
+
+	// Vocabulary holds user-curated ASR corrections. File defaults to
+	// storage.dir/vocabulary.json; empty string disables corrections.
+	Vocabulary struct {
+		File string `json:"file"`
+	} `json:"vocabulary"`
 }
 
 func Load(path string) (*Config, error) {
