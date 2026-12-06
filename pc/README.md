@@ -181,7 +181,7 @@ RECNONSTOP_CONFIG=/path/outside/repo/config.json pc/scripts/run-server.sh
 | `storage.audio_keep_days` | 音频保留天数，默认 7；`-1` 不清理 |
 | `storage.job_keep_days` | 任务 JSON 保留天数，默认 30；`-1` 不清理 |
 | `pipeline.mode` | `local` / `remote` |
-| `pipeline.workers` | 并发录音任务数，8GB 显存目标建议 1 |
+| `pipeline.workers` | 并发录音任务数，6GB 显存目标建议 1 |
 | `pipeline.inference_concurrency` | 本进程 ASR 与文本服务共享的推理并发，默认 1；每次响应读取结束后释放，健康查询不受阻 |
 | `pipeline.queue` | 队列长度，满了返回 429 让手机退避 |
 | `pipeline.job_timeout_seconds` | 单个任务总超时，默认 1800 |
@@ -189,6 +189,8 @@ RECNONSTOP_CONFIG=/path/outside/repo/config.json pc/scripts/run-server.sh
 | `merge.max_jobs` | 单次最多合并段数，默认 100 |
 | `merge.ffmpeg` / `merge.ffprobe` | 留空用 PATH 里的 ffmpeg/ffprobe |
 | `worker.url` | Python worker 地址，默认 `http://127.0.0.1:18090` |
+| `host_manager.base_url` | 可选独立 GPU 服务 RecNonstopGpu 的管理接口基址；留空禁用唤醒/保活。启用时填写该电脑本机可达地址，程序调用 `/api/wake`、`/api/touch`；只用于推理服务唤醒/保活，不提供远程桌面或任意命令执行 |
+| `host_manager.token` | RecNonstopGpu 管理接口令牌；只写入仓库外私密配置，不要复用手机配对 token |
 | `lmstudio.model` | 文本服务实际提供的模型 ID；示例 `qwen3.5-4b-q4k` 是服务别名，须与 `/v1/models` 一致，不会自动下载或切换模型 |
 | `lmstudio.max_tokens` | 单次输出上限，示例 4096；开启思考时也包含思考 token，须为输入与输出共同预留上下文 |
 | `lmstudio.reasoning_effort` | 示例 `none`；仅在后端及模型支持时关闭思考，不能仅凭参数值认定已关闭 |
@@ -266,18 +268,21 @@ QWEN3_ASR_URL=http://127.0.0.1:18091 pc/scripts/run-worker.sh
 
 摘要模型只负责摘要分析，不参与转写校对。
 
-### 8 GB 显存目标配置
+### RTX 3060 6 GB 显存目标配置
 
-以 RTX 3060、8 GB 显存为部署预算，不要求开发或测试机器使用相同显卡。ASR 保留上述 Q8 解码器与 bf16 音频编码器；文本分析可评估 Qwen3.5-4B Q4_K_M，既有 Qwen3-4B-Instruct-2507 Q4_K_M 也可作为对照。Qwen3.5 的 GGUF 如采用 Unsloth 等发布者版本，应记录发布者、固定 revision 和文件 SHA256；第三方量化不等于 Qwen 官方发布的 GGUF。纯文本分析不需要视觉 `mmproj`。
+目标部署主机为带 NVIDIA RTX 3060 6 GB 显存的独立 Windows 笔记本，GPU 推理走 CUDA；不再把 AMD Radeon/ROCm 作为部署路径。目标主机已接入，但完整的驱动/CUDA 兼容、峰值显存和吞吐验收仍未完成，因此以下为保守候选配置而非最终结论。文本分析先评估 Qwen3.5-4B Q4_K_M，既有 Qwen3-4B-Instruct-2507 Q4_K_M 可作对照；Qwen3.5 GGUF 如采用 Unsloth 等发布者版本，应记录发布者、固定 revision 和文件 SHA256。纯文本分析不加载视觉 `mmproj`。
 
-- ASR 上下文 4096，文本上下文 8192、单次输出上限 4096；实际输入 token 与输出预算合计须能放入窗口。服务分别限制 `--parallel 1`，PC pipeline 保持一个 worker。
+- ASR 上下文候选 4096，文本上下文先从 4096 起测、通过后再评估 8192；单次输出上限 4096，实际输入 token 与输出预算合计须能放入窗口。服务分别限制 `--parallel 1`，PC pipeline 保持一个 worker。
 - `pipeline.inference_concurrency` 保持 1，让新录音 ASR 与独立运行的日报逐个发起推理请求，避免两个服务同时计算；这不会卸载常驻模型，也不限制绕过 PC 的其他客户端。
-- 文本服务使用 `--batch-size 256 --ubatch-size 128 --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0`，须确认安装的 llama.cpp 版本与后端支持。
+- 6 GB 下不假设 ASR 和文本模型可同时驻留 GPU。优先通过 RecNonstopGpu/推理后端的模型卸载或按任务切换能力避免双模型常驻；若不支持，ASR 先留 CPU 或由独立服务处理，并在笔记本验证可用方案。不得因显存紧张静默丢弃音频或日报尾部内容。
+- 文本服务先使用较小批处理（候选 `--batch-size 128 --ubatch-size 64`）及 `--flash-attn on --cache-type-k q8_0 --cache-type-v q8_0`；必须确认当前 CUDA 构建支持这些参数且实测确实生效，不支持时应移除而非忽略错误。
 - 首轮可使用非思考模式对比；支持这些参数的 llama.cpp 可设置 `--jinja --reasoning-format auto --reasoning-budget 0 --chat-template-kwargs '{"enable_thinking":false}'`，并检查返回内容。请求级参数可能覆盖启动参数，不能只检查启动命令。
 - 长转写和日报依靠分块、逐层汇总控制上下文；不为放入窗口而丢弃最后一段待办。
 - 可选音频事件分析优先放在 CPU，给转写和摘要保留显存。
 
-这些是候选配置，仍需按固定录音参考验证事实覆盖、责任归属、否定与条件。当前尚无 RTX 3060 8 GB 的完整显存峰值和吞吐实测；Linux CPU 或其他硬件上的运行结果不能替代目标显卡验收。部署时须验证两个模型同时驻留、最长输入推理以及系统占用下的显存峰值，不能只把权重文件大小相加。
+这些是候选配置，仍需按固定录音参考验证事实覆盖、责任归属、否定与条件。当前尚无目标 RTX 3060 6 GB 笔记本的驱动/CUDA兼容、显存峰值和吞吐实测；Linux CPU 或其他硬件上的运行结果不能替代验收。真机阶段覆盖 CUDA 设备识别、单模型冷/热启动、ASR 与文本交替（含卸载/切换）、最长输入、日报尾部、持续运行、系统占用下峰值显存、OOM/超时及重启恢复。若两模型同时驻留失败，记录为不支持并使用串行切换/CPU 方案，不以权重文件大小估算代替实测。
+
+当前仓库不包含 RecNonstopGpu 的实现，也没有远程桌面/通用电脑控制通道。GPU 主机、模型服务、更新/回滚和桌面 Agent 由独立的共享项目 RecNonstopGpu 管理；PC 服务只通过可选 `host_manager` 配置访问其唤醒与保活接口，以及 worker/ASR/文本推理端口。若之后需要 OpenCode 远程操作入口，应单独以最小权限的 MCP/受控 API 接入，仅暴露状态、推理及经过校验的更新/回滚动作；不开放 shell、任意文件读写或桌面控制端口。
 
 ## Windows
 

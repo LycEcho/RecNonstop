@@ -201,11 +201,11 @@ func main() {
 	if hostBase != "" {
 		touch := hostBase + "/api/touch"
 		if workerASR != nil {
-			workerASR.WakeURL = hostBase + "/api/wake"
+			workerASR.WakeURL = hostBase + "/api/wake?service=asr"
 			workerASR.WakeToken = cfg.HostManager.Token
 			workerASR.TouchURL = touch
 		}
-		analyzer.WakeURL = hostBase + "/api/wake"
+		analyzer.WakeURL = hostBase + "/api/wake?service=text"
 		analyzer.WakeToken = cfg.HostManager.Token
 		analyzer.TouchURL = touch
 	}
